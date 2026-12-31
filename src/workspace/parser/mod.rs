@@ -1041,7 +1041,9 @@ fn inheritable_from_path(
     let man = read_manifest(&workspace_path, source_id, gctx)?;
     match man.workspace_config() {
         WorkspaceConfig::Root(root) => {
-            gctx.ws_roots().insert(workspace_path, root.clone());
+            // Key the cache by the workspace root directory, not the path of
+            // its manifest, so that directory-keyed lookups can find it.
+            gctx.ws_roots().insert(workspace_path_root.to_owned(), root.clone());
             Ok(root.inheritable().clone())
         }
         _ => bail!(

@@ -2645,6 +2645,70 @@ foo v0.1.0 ([ROOT]/foo/sub/foo)
 }
 
 #[cargo_test]
+fn nested_workspace_inherits_from_closest_root() {
+    // Regression test for #14645: when both an outer and an inner workspace
+    // root exist above a member, and the outer root has already been loaded
+    // (and cached) in this process, the member must still inherit from its
+    // closest (inner) root, not the cached outer one.
+    let p = project()
+        .file(
+            "Cargo.toml",
+            r#"
+                [workspace]
+                members = ["pkg-a"]
+
+                [workspace.package]
+                version = "2.0.0"
+            "#,
+        )
+        .file(
+            "pkg-a/Cargo.toml",
+            r#"
+                [package]
+                name = "pkg-a"
+                version.workspace = true
+                edition = "2015"
+
+                [dependencies]
+                foo = { path = "../deps/foo" }
+            "#,
+        )
+        .file("pkg-a/src/lib.rs", "")
+        .file(
+            "deps/Cargo.toml",
+            r#"
+                [workspace]
+                members = ["foo"]
+
+                [workspace.package]
+                version = "1.0.0"
+            "#,
+        )
+        .file(
+            "deps/foo/Cargo.toml",
+            r#"
+                [package]
+                name = "foo"
+                version.workspace = true
+                edition = "2015"
+            "#,
+        )
+        .file("deps/foo/src/lib.rs", "");
+    let p = p.build();
+
+    // `foo` is a member of the inner `deps` workspace, so it must inherit
+    // `version` from `deps` (1.0.0), not from the outer workspace (2.0.0)
+    // even though the outer root is read (and cached) first.
+    p.cargo("tree")
+        .with_stdout_data(str![[r#"
+pkg-a v2.0.0 ([ROOT]/foo/pkg-a)
+└── foo v1.0.0 ([ROOT]/foo/deps/foo)
+
+"#]])
+        .run();
+}
+
+#[cargo_test]
 fn nonexistence_package_together_with_workspace() {
     let p = project()
         .file(

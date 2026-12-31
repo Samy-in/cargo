@@ -2192,23 +2192,24 @@ fn find_workspace_root_with_loader(
     gctx: &GlobalContext,
     mut loader: impl FnMut(&Path) -> CargoResult<Option<PathBuf>>,
 ) -> CargoResult<Option<PathBuf>> {
-    // Check if there are any workspace roots that have already been found that would work
-    {
-        let roots = gctx.ws_roots();
-        // Iterate through the manifests parent directories until we find a workspace
-        // root. Note we skip the first item since that is just the path itself
-        for current in manifest_path.ancestors().skip(1) {
-            if let Some(ws_config) = roots.get(current) {
-                if !ws_config.is_excluded(manifest_path) {
-                    // Add `Cargo.toml` since ws_root is the root and not the file
-                    return Ok(Some(current.join("Cargo.toml")));
-                }
-            }
-        }
-    }
-
+    // Walk the ancestor manifests innermost-first, so that a closer workspace
+    // root always wins over one that is farther away, even when the farther
+    // root has already been found (and cached) earlier in this process. The
+    // cache is consulted per-ancestor, as a memo to skip re-reading manifests
+    // that have already been loaded.
     for ances_manifest_path in find_root_iter(manifest_path, gctx) {
         debug!("find_root - trying {}", ances_manifest_path.display());
+        if let Some(ances_dir) = ances_manifest_path.parent() {
+            if let Some(ws_config) = gctx.ws_roots().get(ances_dir) {
+                if !ws_config.is_excluded(manifest_path) {
+                    // Add `Cargo.toml` since ws_root is the root and not the file
+                    return Ok(Some(ances_manifest_path));
+                }
+                // This cached workspace root excludes this manifest, so it is
+                // not ours; keep looking further up.
+                continue;
+            }
+        }
         let ws_root_path = loader(&ances_manifest_path).with_context(|| {
             format!(
                 "failed searching for potential workspace\n\
